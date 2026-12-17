@@ -1439,14 +1439,19 @@ accepts all of them and never throws while parsing.
 Status meanings assumed: `400` malformed request or rejected field, `401` bad or missing API
 key, `403` key valid but not entitled to the endpoint, `404` unknown id or endpoint not
 enabled for this operator, `429` rate limited, `5xx` platform fault. `408`, `429` and `5xx`
-are marked retryable; nothing else is. Of these, 400, 401 and 404 are now live-verified; 403,
+are marked retryable (`BestBuyApiError.retryable`); nothing else is. A 429 is surfaced as
+`BestBuyRateLimitError` and, for READS only, retried by the client (ADR 0002). Of these, 400, 401 and 404 are now live-verified; 403,
 429 and 5xx are still assumptions.
 
 **Open question**: Mirakl publishes a recommended and a maximum call frequency per endpoint
 (OF61 and SH12, for instance, are documented as "once per day"), but no numeric rate limit for
 this operator. The 2026-10-10 verification issued ~60 reads at >= 3.3 s spacing without a 429
-and no response carried a rate-limit header. The SDK does no client-side throttling — add one
-once a real limit is observed. Do not poll the reference endpoints in a loop.
+and no response carried a rate-limit header. Mirakl's seller API reference documents a 429
+carrying a `Retry-After` header in seconds (not yet observed live on this operator), so since
+2026-12-17 (ADR 0002) the client spaces requests 3100 ms apart by default and retries a
+429'd READ, honouring `Retry-After`; a 429'd write is never retried. The 3100 ms default is an
+observation, not a quota: if a live run draws a 429 at that pace, record the response here
+(status, headers, body) and move the default. Do not poll the reference endpoints in a loop.
 
 ---
 
@@ -1493,7 +1498,9 @@ Still unverified, in the order it will matter:
    one line, a non-empty `cancelations` / `refunds` / `fees` / `promotions` array, or a
    non-null `order_refunds` / `order_taxes`.
 3. **The P45 new-product report body** — no import on this shop has produced one.
-4. **403, 429 and 5xx behaviour**, and the real rate limit.
+4. **403, 429 and 5xx behaviour**, and the real rate limit. The 429 handling in the SDK is
+   built from Mirakl's documented behaviour and mocked tests, not from a live 429; the first
+   real one should be captured here (is `Retry-After` present, in what form, what body).
 5. **The ops-script reads that stay unwrapped.** `GET /api/shops` (S20) answers `403` and
    `GET /api/shipping/fees` / `rates` answer `403` / `400` for this key (see SH52); `GET
 /api/shops/documents` (S30) answered an empty list. The async offer export (OF52) and the

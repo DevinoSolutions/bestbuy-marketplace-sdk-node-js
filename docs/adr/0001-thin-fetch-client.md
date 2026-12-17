@@ -52,9 +52,11 @@ report.
 - Adding an endpoint is a row in `operations.ts`, a schema, a method and a test.
 - Callers see Mirakl's vocabulary, which means the contracts document is directly usable when
   debugging, and a wire-level trace matches the code.
-- The SDK does no throttling and no retrying. Neither is safe to guess: real rate limits are
-  unknown, and a blind retry of a write against a marketplace is how duplicate shipments
-  happen. Both belong here only once the live behaviour is observed.
+- ~~The SDK does no throttling and no retrying.~~ **Superseded by
+  [ADR 0002](./0002-client-side-throttle-and-429-handling.md)**: the client now spaces requests
+  and retries a rate-limited READ. The reasoning below still stands for writes: a blind retry
+  of a write against a marketplace is how duplicate shipments happen, so a write that gets a
+  429 is never retried.
 - A future MCP server package gets a transport-independent dependency and will gate its write
   tools behind an explicit environment flag plus a preview/apply flow, exactly as the Newegg
   MCP server does.

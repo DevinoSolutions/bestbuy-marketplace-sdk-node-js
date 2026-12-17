@@ -71,6 +71,43 @@ export class BestBuyApiError extends BestBuyError {
   }
 }
 
+/** Options for {@link BestBuyRateLimitError}. */
+export interface BestBuyRateLimitErrorInit extends BestBuyApiErrorInit {
+  /** Parsed `Retry-After` in milliseconds, when the response carried a usable one. */
+  retryAfterMs?: number;
+  /** How many requests the SDK sent for this call before giving up (>= 1). */
+  attempts?: number;
+}
+
+/**
+ * The API answered HTTP 429 (Too Many Requests) and the SDK did not, or could no longer,
+ * retry. Extends {@link BestBuyApiError}, so existing `instanceof BestBuyApiError` handling
+ * and `status === 429` checks keep working.
+ *
+ * Reads are retried automatically (see `rateLimit` in the client config); this error then
+ * means the retry budget ran out or `Retry-After` exceeded the longest wait the client is
+ * allowed. A write that gets a 429 is never retried by the SDK and always surfaces here with
+ * `attempts === 1`: the SDK cannot know the platform did nothing with it, so replaying is the
+ * caller's decision.
+ */
+export class BestBuyRateLimitError extends BestBuyApiError {
+  /** Milliseconds the platform asked us to wait, when `Retry-After` was present and valid. */
+  readonly retryAfterMs?: number;
+  /** Requests sent for this call, including the one that produced this error. */
+  readonly attempts: number;
+
+  constructor(message: string, init: BestBuyRateLimitErrorInit) {
+    super(429, message, init);
+    this.name = "BestBuyRateLimitError";
+    this.retryAfterMs = init.retryAfterMs;
+    this.attempts = init.attempts ?? 1;
+  }
+
+  override toJSON(): Record<string, unknown> {
+    return { ...super.toJSON(), retryAfterMs: this.retryAfterMs, attempts: this.attempts };
+  }
+}
+
 /** Options for {@link BestBuyNetworkError}. */
 export interface BestBuyNetworkErrorInit extends BestBuyErrorInit {
   /** True when the request was aborted by the SDK timeout rather than by the caller. */

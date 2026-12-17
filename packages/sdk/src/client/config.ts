@@ -1,9 +1,21 @@
-import type { BestBuyClientConfig } from "../types.js";
+import type { BestBuyClientConfig, BestBuyRateLimitConfig } from "../types.js";
 import { BestBuyValidationError, type BestBuyValidationIssue } from "../errors/index.js";
 import { defaultUserAgent } from "../version.js";
 
 const DEFAULT_BASE_URL = "https://marketplace.bestbuy.ca";
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MIN_INTERVAL_MS = 3_100;
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_RETRY_DELAY_MS = 5_000;
+const DEFAULT_MAX_RETRY_WAIT_MS = 60_000;
+
+/** Fully-resolved pacing and 429 settings. All values are finite and non-negative. */
+export interface ResolvedRateLimit {
+  minIntervalMs: number;
+  maxRetries: number;
+  retryDelayMs: number;
+  maxRetryWaitMs: number;
+}
 
 /** Fully-resolved, validated configuration used internally by the client. */
 export interface ResolvedConfig {
@@ -12,6 +24,7 @@ export interface ResolvedConfig {
   baseUrl: string;
   shopId?: string;
   timeoutMs: number;
+  rateLimit: ResolvedRateLimit;
   userAgent: string;
   fetch: typeof globalThis.fetch;
 }
@@ -48,6 +61,47 @@ function resolveBaseUrl(raw: string | undefined, issues: BestBuyValidationIssue[
     });
   }
   return value.replace(/\/+$/, "");
+}
+
+function resolveRateLimit(
+  raw: BestBuyClientConfig["rateLimit"],
+  issues: BestBuyValidationIssue[],
+): ResolvedRateLimit {
+  if (raw === false) {
+    return { minIntervalMs: 0, maxRetries: 0, retryDelayMs: 0, maxRetryWaitMs: 0 };
+  }
+  if (raw !== undefined && (raw === null || typeof raw !== "object")) {
+    issues.push({
+      path: "rateLimit",
+      message: "must be an object or false",
+      code: "invalid_type",
+    });
+    raw = undefined;
+  }
+  const options: BestBuyRateLimitConfig = raw ?? {};
+  const read = (key: keyof BestBuyRateLimitConfig, fallback: number, integer: boolean): number => {
+    const value = options[key] ?? fallback;
+    const valid =
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      value >= 0 &&
+      (!integer || Number.isInteger(value));
+    if (!valid) {
+      issues.push({
+        path: `rateLimit.${key}`,
+        message: integer ? "must be an integer >= 0" : "must be a number >= 0",
+        code: "too_small",
+      });
+      return fallback;
+    }
+    return value;
+  };
+  return {
+    minIntervalMs: read("minIntervalMs", DEFAULT_MIN_INTERVAL_MS, false),
+    maxRetries: read("maxRetries", DEFAULT_MAX_RETRIES, true),
+    retryDelayMs: read("retryDelayMs", DEFAULT_RETRY_DELAY_MS, false),
+    maxRetryWaitMs: read("maxRetryWaitMs", DEFAULT_MAX_RETRY_WAIT_MS, false),
+  };
 }
 
 /**
@@ -94,6 +148,8 @@ export function resolveConfig(config: BestBuyClientConfig): ResolvedConfig {
     issues.push({ path: "timeoutMs", message: "must be a positive number", code: "too_small" });
   }
 
+  const rateLimit = resolveRateLimit(config.rateLimit, issues);
+
   const fetchImpl: typeof globalThis.fetch = config.fetch ?? globalThis.fetch;
   if (typeof fetchImpl !== "function") {
     issues.push({
@@ -117,6 +173,7 @@ export function resolveConfig(config: BestBuyClientConfig): ResolvedConfig {
     baseUrl,
     ...(shopId !== undefined ? { shopId } : {}),
     timeoutMs,
+    rateLimit,
     userAgent,
     fetch: fetchImpl,
   };

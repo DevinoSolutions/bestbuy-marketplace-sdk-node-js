@@ -6,7 +6,7 @@
  * array of errors, or an object with an `errors` array. Nothing here throws: an unparseable
  * body becomes the error's `body` verbatim.
  */
-import { BestBuyApiError } from "./index.js";
+import { BestBuyApiError, BestBuyRateLimitError } from "./index.js";
 import { isRecord } from "../util.js";
 
 /** Best-effort JSON parse; returns the original string when the text is not JSON. */
@@ -76,14 +76,26 @@ export function apiErrorFromResponse(args: {
   method: string;
   path: string;
   requestId?: string;
+  /** Parsed `Retry-After`, in ms. Only used for 429. */
+  retryAfterMs?: number;
+  /** Requests sent for this call so far. Only used for 429. */
+  attempts?: number;
 }): BestBuyApiError {
   const body = parseBody(args.text);
   const detail = extractMessage(body) ?? statusSummary(args.status);
   const message = `${args.method} ${args.path} failed with HTTP ${args.status}: ${detail}`;
   const code = extractCode(body);
-  return new BestBuyApiError(args.status, message, {
+  const init = {
     body,
     ...(code !== undefined ? { code } : {}),
     ...(args.requestId !== undefined ? { requestId: args.requestId } : {}),
-  });
+  };
+  if (args.status === 429) {
+    return new BestBuyRateLimitError(message, {
+      ...init,
+      ...(args.retryAfterMs !== undefined ? { retryAfterMs: args.retryAfterMs } : {}),
+      ...(args.attempts !== undefined ? { attempts: args.attempts } : {}),
+    });
+  }
+  return new BestBuyApiError(args.status, message, init);
 }

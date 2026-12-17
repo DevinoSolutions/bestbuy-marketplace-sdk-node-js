@@ -36,6 +36,40 @@ export interface AdditionalFieldInput {
   value: string;
 }
 
+/**
+ * Client-side pacing and HTTP 429 handling. Every field is optional; the defaults are on.
+ * Pass `rateLimit: false` on the client config to switch the whole thing off.
+ *
+ * Scope: one client instance. Two clients (or two processes) do not share a gate, so give
+ * each its own budget or serialize bulk work through one client.
+ */
+export interface BestBuyRateLimitConfig {
+  /**
+   * Minimum gap in milliseconds between the START of two consecutive requests made through
+   * this client, reads and writes alike. Callers that fire requests concurrently are queued
+   * in order. The first request is never delayed. Defaults to 3100: Mirakl publishes no
+   * numeric limit for this operator, and bulk reads paced at about 3.1-3.3 s never drew a 429
+   * against a live shop. `0` disables spacing.
+   */
+  minIntervalMs?: number;
+  /**
+   * How many times a READ that got HTTP 429 is re-sent before the error surfaces. Writes are
+   * never retried whatever this says. Defaults to 3. `0` disables retrying.
+   */
+  maxRetries?: number;
+  /**
+   * Wait before a retry when the 429 carried no usable `Retry-After`. Doubles on every
+   * further retry of the same call. Defaults to 5000.
+   */
+  retryDelayMs?: number;
+  /**
+   * Longest single wait the client will sit through for a retry. A `Retry-After` above this
+   * is not waited out: the 429 surfaces at once with `retryAfterMs` set so the caller can
+   * decide. Defaults to 60000.
+   */
+  maxRetryWaitMs?: number;
+}
+
 /** Configuration accepted by `createBestBuyClient`. */
 export interface BestBuyClientConfig {
   /**
@@ -51,6 +85,12 @@ export interface BestBuyClientConfig {
   fetch?: typeof globalThis.fetch;
   /** Per-request timeout in milliseconds. Defaults to 30000. */
   timeoutMs?: number;
+  /**
+   * Request spacing and 429 handling; on by default (see {@link BestBuyRateLimitConfig} for
+   * the defaults). `false` turns pacing and retrying off entirely, which is only sensible
+   * for tests or when something else already paces the traffic.
+   */
+  rateLimit?: BestBuyRateLimitConfig | false;
   /** Overrides the default `User-Agent`. */
   userAgent?: string;
 }
