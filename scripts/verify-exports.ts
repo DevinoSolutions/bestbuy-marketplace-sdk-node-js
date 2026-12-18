@@ -27,6 +27,8 @@ const packages: PackageSpec[] = [
         "BestBuyError",
         "BestBuyApiError",
         "BestBuyNetworkError",
+        "BestBuyRateLimitError",
+        "BestBuyQueueWaitError",
         "BestBuyValidationError",
         "OPERATIONS",
         "isWriteOperation",

@@ -31,8 +31,17 @@ interface BestBuyClientConfig {
   baseUrl?: string; // default https://marketplace.bestbuy.ca
   shopId?: string | number; // adds shop_id to every request
   fetch?: typeof globalThis.fetch; // injectable transport
-  timeoutMs?: number; // default 30000
+  timeoutMs?: number; // default 30000, per network attempt (throttle waits do not count)
+  rateLimit?: BestBuyRateLimitConfig | false; // default: on; false disables pacing and retry
   userAgent?: string;
+}
+
+interface BestBuyRateLimitConfig {
+  minIntervalMs?: number; // min gap between request starts, default 3100; 0 = no spacing
+  maxRetries?: number; // retries of a 429'd READ, default 3; 0 = none; writes are never retried
+  retryDelayMs?: number; // wait when no Retry-After, doubles per retry, default 5000
+  maxRetryWaitMs?: number; // longest wait slept through, default 60000; longer surfaces at once
+  maxQueueWaitMs?: number; // optional, default no limit: refuse unsent a call queued longer
 }
 ```
 
@@ -189,6 +198,8 @@ mutate the account without hardcoding a second list.
 ```
 BestBuyError
 ├── BestBuyApiError        status, code?, body, retryable, requestId?
+│   └── BestBuyRateLimitError  (HTTP 429) retryAfterMs?, attempts, method, path, operation
+├── BestBuyQueueWaitError  estimatedWaitMs, maxQueueWaitMs (refused before sending)
 ├── BestBuyNetworkError    timedOut
 └── BestBuyValidationError issues[]
 ```

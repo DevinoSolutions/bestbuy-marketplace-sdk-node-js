@@ -1,20 +1,32 @@
 /**
  * The one place this SDK talks to the network.
  *
- * Responsibilities, in order: build the URL from the {@link OPERATIONS} table, attach auth
- * and content headers, enforce the timeout, redact the API key out of every response body
- * before anything else looks at it, and translate failures into SDK errors.
+ * Responsibilities, in order: build the URL from the {@link OPERATIONS} table, space requests
+ * out (one shared gate per client), attach auth and content headers, enforce the timeout,
+ * redact the API key out of every response body before anything else looks at it, retry a
+ * rate-limited READ, and translate failures into SDK errors.
+ *
+ * Rate limiting (ADR 0002): every request waits for the gate, which hands out start times at
+ * least `rateLimit.minIntervalMs` apart. An HTTP 429 on a READ is retried a bounded number of
+ * times, honouring `Retry-After`. A 429 on a WRITE is never retried. Either way, when the
+ * retry budget is spent the caller gets a {@link BestBuyRateLimitError}.
  *
  * Authentication is a raw API key in the `Authorization` header — no `Bearer` prefix, no
  * token exchange. The key is written into the request and never read back out: it appears in
  * no error, no log and no thrown value.
  */
 import { OPERATIONS, type OperationName } from "../operations.js";
-import { BestBuyNetworkError, BestBuyValidationError } from "../errors/index.js";
+import {
+  BestBuyNetworkError,
+  BestBuyValidationError,
+  BestBuyQueueWaitError,
+  type BestBuyApiError,
+} from "../errors/index.js";
 import { apiErrorFromResponse } from "../errors/parse-upstream.js";
-import { redact } from "../util.js";
+import { parseRetryAfter, redact } from "../util.js";
 import type { RequestOptions } from "../types.js";
 import type { ResolvedConfig } from "./config.js";
+import { GateAbortError, RequestGate } from "./gate.js";
 
 /** Query values the SDK knows how to serialize. `undefined` entries are dropped. */
 export type QueryValue = string | number | boolean | undefined;
@@ -51,7 +63,12 @@ function fillPath(template: string, params: Record<string, string> | undefined):
 
 /** Thin HTTP layer shared by every module API. */
 export class BestBuyHttpClient {
-  constructor(private readonly config: ResolvedConfig) {}
+  /** Spacing, cool-down and queue for every request this client sends. */
+  private readonly gate: RequestGate;
+
+  constructor(private readonly config: ResolvedConfig) {
+    this.gate = new RequestGate(config.rateLimit.minIntervalMs, config.rateLimit.maxQueueWaitMs);
+  }
 
   /** Performs the request and returns the parsed JSON body (`undefined` for 204). */
   async requestJson(spec: RequestSpec, options?: RequestOptions): Promise<unknown> {
@@ -98,6 +115,63 @@ export class BestBuyHttpClient {
   ): Promise<{ status: number; text: string; bytes?: Uint8Array }> {
     const operation = OPERATIONS[spec.operation];
     const url = this.buildUrl(spec);
+    const rateLimit = this.config.rateLimit;
+    const label = `${operation.method} ${operation.path}`;
+    let attempts = 0;
+    let lastRateLimited: ((attempts: number) => BestBuyApiError) | undefined;
+    for (;;) {
+      try {
+        await this.gate.acquire(options?.signal, label);
+      } catch (cause) {
+        // A retry that can no longer get a slot in time reports the 429 that caused it.
+        if (cause instanceof BestBuyQueueWaitError && lastRateLimited !== undefined) {
+          throw lastRateLimited(attempts);
+        }
+        if (cause instanceof GateAbortError) {
+          throw new BestBuyNetworkError(
+            `${label} was aborted by the caller while waiting to be sent`,
+            { timedOut: false, cause: cause.reason },
+          );
+        }
+        throw cause;
+      }
+      attempts += 1;
+      const result = await this.attempt(spec, url, options);
+      if (result.kind === "done") return result.value;
+
+      // Rate limited. The cool-down applies to the whole client, queued callers included: the
+      // gate re-checks it when each of them reaches the front. A real Retry-After is always
+      // recorded, even when it is too long to sleep through and even for a write that will not
+      // be replayed, so a loop of calls does not walk into the same 429 again.
+      const { retryAfterMs, build } = result;
+      lastRateLimited = build;
+      const waitMs = retryAfterMs ?? rateLimit.retryDelayMs * 2 ** (attempts - 1);
+      const waitable = waitMs <= rateLimit.maxRetryWaitMs;
+      if (retryAfterMs !== undefined || waitable) this.gate.coolDown(waitMs);
+      // Only reads are replayed. A write that was 429'd may or may not have been applied.
+      if (operation.access === "read" && waitable && attempts <= rateLimit.maxRetries) continue;
+      throw build(attempts);
+    }
+  }
+
+  /**
+   * One request/response round trip. Returns `done` for a success, throws for every failure
+   * except HTTP 429, which comes back as `rate-limited` so {@link send} can decide whether to
+   * replay it.
+   */
+  private async attempt(
+    spec: RequestSpec,
+    url: URL,
+    options?: RequestOptions,
+  ): Promise<
+    | { kind: "done"; value: { status: number; text: string; bytes?: Uint8Array } }
+    | {
+        kind: "rate-limited";
+        retryAfterMs: number | undefined;
+        build: (attempts: number) => BestBuyApiError;
+      }
+  > {
+    const operation = OPERATIONS[spec.operation];
 
     const headers = new Headers({
       // Raw API key: Mirakl does NOT use a "Bearer" prefix.
@@ -153,9 +227,12 @@ export class BestBuyHttpClient {
       // A successful binary body is returned as-is: it is an opaque file, not an API echo, so
       // there is nothing to redact. Failures fall through to the text path below.
       return {
-        status: response.status,
-        text: "",
-        bytes: new Uint8Array(await response.arrayBuffer()),
+        kind: "done",
+        value: {
+          status: response.status,
+          text: "",
+          bytes: new Uint8Array(await response.arrayBuffer()),
+        },
       };
     }
 
@@ -169,15 +246,28 @@ export class BestBuyHttpClient {
       response.headers.get("x-correlation-id") ?? response.headers.get("x-request-id") ?? undefined;
 
     if (!response.ok) {
-      throw apiErrorFromResponse({
+      const failure = {
         status: response.status,
         text,
         method: operation.method,
         path: operation.path,
+        operation: spec.operation,
         ...(requestId !== undefined ? { requestId } : {}),
-      });
+      };
+      if (response.status !== 429) throw apiErrorFromResponse(failure);
+      const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"), Date.now());
+      return {
+        kind: "rate-limited",
+        retryAfterMs,
+        build: (attempts) =>
+          apiErrorFromResponse({
+            ...failure,
+            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+            attempts,
+          }),
+      };
     }
 
-    return { status: response.status, text };
+    return { kind: "done", value: { status: response.status, text } };
   }
 }

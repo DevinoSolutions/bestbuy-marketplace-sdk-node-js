@@ -74,6 +74,81 @@ try {
 The API key is redacted out of every response body before an error is built, so no error,
 log line or `toJSON()` payload can carry it — even if the upstream echoes the header back.
 
+### Rate limiting
+
+The client paces itself and recovers from HTTP 429, with no setup. Mirakl answers "too many
+requests" with a 429 and a `Retry-After` header (seconds); the SDK uses that, and treats the
+header as optional because Best Buy's gateway has never been observed sending one.
+
+```ts
+const client = createBestBuyClient({
+  apiKey: process.env.BESTBUY_API_KEY!,
+  rateLimit: {
+    minIntervalMs: 3100, // gap between request STARTS, reads and writes alike. 0 = no spacing
+    maxRetries: 3, // retries of a rate-limited READ. 0 = never retry
+    retryDelayMs: 5000, // wait when there is no Retry-After; doubles on each retry
+    maxRetryWaitMs: 60000, // a Retry-After longer than this is not slept through
+    // maxQueueWaitMs: 30000, // OPTIONAL, no limit by default: refuse (unsent) a call that
+    //                        // would wait longer than this for its turn
+  },
+  // rateLimit: false,      // switch pacing and retrying off entirely
+});
+```
+
+The four active values are the defaults, so `createBestBuyClient({ apiKey })` already behaves
+this way. What that means in practice:
+
+- **Spacing.** Consecutive requests start at least `minIntervalMs` apart; concurrent callers
+  queue in order and the first request is never delayed. A `listAll` walk is paced for free.
+  The gate belongs to one client instance: two clients (or two processes) do not coordinate.
+- **Reads are retried on 429**, waiting for `Retry-After` (or `retryDelayMs`, doubling), at most
+  `maxRetries` times. A 429 also starts a cool-down for the whole client: every request, those
+  already queued included, waits it out before being sent, so one 429 does not turn into a
+  burst of them.
+- **Writes are never retried.** A write that got a 429 may or may not have been applied, and
+  replaying one is how duplicates happen. It throws on the first 429 whatever `maxRetries` is;
+  retrying is the caller's decision. "Write" means the `access` column of `OPERATIONS`. The
+  `Retry-After` it carried is still recorded as a client-wide cool-down, even when it is longer
+  than `maxRetryWaitMs`, so the next `ship` in a loop waits instead of drawing another 429.
+- **When the budget runs out** (or `Retry-After` exceeds `maxRetryWaitMs`) the call throws
+  `BestBuyRateLimitError`, a `BestBuyApiError` subclass with `status: 429`, `retryAfterMs`
+  (when the header was usable), `attempts` (requests sent for the call) and the `method`,
+  `path` template and `operation` name that was limited (never an id or a query string).
+- **Timeouts** (`timeoutMs`, per call or per client) bound one network round trip; time spent
+  waiting for a slot or a cool-down does not count. A caller `AbortSignal` is honoured while
+  waiting, and an aborted call gives up its place in the queue immediately.
+- **One queue per client, reads and writes together, first come first served.** A write issued
+  after a bulk read loop on the same client waits behind every read already queued: after 200
+  queued reads at the default spacing that is about ten minutes. For writes that must not wait
+  behind reads, use **a separate client instance for writes** (it has its own queue), and/or
+  pass an `AbortSignal` so the call can be abandoned. `maxQueueWaitMs` is the guard rail: a
+  call whose estimated wait exceeds it is refused up front with `BestBuyQueueWaitError`,
+  with nothing sent (`estimatedWaitMs`, `maxQueueWaitMs`). It is unset (no limit) by default.
+
+```ts
+import { BestBuyRateLimitError } from "@joinmarka/bestbuy";
+
+try {
+  await client.orders.ship("ORDER-1");
+} catch (error) {
+  if (error instanceof BestBuyRateLimitError) {
+    // Not retried by the SDK. Check the order state before replaying a write.
+    console.error(`rate limited, retry after ${error.retryAfterMs ?? "?"} ms`);
+  }
+}
+```
+
+The 3100 ms default is the pace bulk reads ran at against a live shop without a 429; Mirakl
+publishes no numeric limit for this operator, and some endpoints document stricter per-endpoint
+call frequencies (see [ADR 0002](https://github.com/DevinoSolutions/bestbuy-marketplace-sdk-node-js/blob/main/docs/adr/0002-client-side-throttle-and-429-handling.md)).
+Raise `minIntervalMs`, or sleep between polls, when you hammer a single endpoint such as an
+import-status loop.
+
+**Testing against this client.** The default spacing is 3.1 s, so a consumer test that makes
+several requests through `createMockFetch` would really sleep. Pass `rateLimit: false` when
+building the client under test, or run the test on fake timers (`vi.useFakeTimers()`; the
+gate uses `setTimeout` and `performance.now`, both of which fake timers replace).
+
 ### Writes
 
 Writes are the minority of this SDK and they are marked as such everywhere:
@@ -112,7 +187,8 @@ const mock = createMockFetch([
   },
 ]);
 
-const client = createBestBuyClient({ apiKey: "test-key", fetch: mock.fetch });
+// rateLimit: false, or the client sleeps 3.1 s between the requests a test makes.
+const client = createBestBuyClient({ apiKey: "test-key", fetch: mock.fetch, rateLimit: false });
 ```
 
 Unmatched requests reject, so a test can never silently reach the real API.

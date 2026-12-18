@@ -17,7 +17,11 @@ export interface Harness {
   calls: RecordedCall[];
 }
 
-/** Builds a client whose fetch answers from `routes`. */
+/**
+ * Builds a client whose fetch answers from `routes`. Pacing and 429 retry are OFF here so the
+ * many multi-request suites run at full speed; `test/rate-limit.test.ts` covers them on fake
+ * timers, and a test can opt back in with `config.rateLimit`.
+ */
 export function harness(
   routes: readonly MockRoute[],
   config: Partial<BestBuyClientConfig> = {},
@@ -26,6 +30,7 @@ export function harness(
   const client = createBestBuyClient({
     apiKey: TEST_API_KEY,
     fetch: mock.fetch,
+    rateLimit: false,
     ...config,
   });
   return { client, calls: mock.calls };
