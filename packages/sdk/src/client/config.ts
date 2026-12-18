@@ -15,6 +15,8 @@ export interface ResolvedRateLimit {
   maxRetries: number;
   retryDelayMs: number;
   maxRetryWaitMs: number;
+  /** `Infinity` when no limit was configured. */
+  maxQueueWaitMs: number;
 }
 
 /** Fully-resolved, validated configuration used internally by the client. */
@@ -68,7 +70,13 @@ function resolveRateLimit(
   issues: BestBuyValidationIssue[],
 ): ResolvedRateLimit {
   if (raw === false) {
-    return { minIntervalMs: 0, maxRetries: 0, retryDelayMs: 0, maxRetryWaitMs: 0 };
+    return {
+      minIntervalMs: 0,
+      maxRetries: 0,
+      retryDelayMs: 0,
+      maxRetryWaitMs: 0,
+      maxQueueWaitMs: Number.POSITIVE_INFINITY,
+    };
   }
   if (raw !== undefined && (raw === null || typeof raw !== "object")) {
     issues.push({
@@ -101,6 +109,10 @@ function resolveRateLimit(
     maxRetries: read("maxRetries", DEFAULT_MAX_RETRIES, true),
     retryDelayMs: read("retryDelayMs", DEFAULT_RETRY_DELAY_MS, false),
     maxRetryWaitMs: read("maxRetryWaitMs", DEFAULT_MAX_RETRY_WAIT_MS, false),
+    maxQueueWaitMs:
+      options.maxQueueWaitMs === undefined
+        ? Number.POSITIVE_INFINITY
+        : read("maxQueueWaitMs", Number.POSITIVE_INFINITY, false),
   };
 }
 

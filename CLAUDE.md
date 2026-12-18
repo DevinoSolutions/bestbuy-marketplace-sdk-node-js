@@ -67,8 +67,10 @@ examples are zod-3) · vitest `^4` · ESLint flat config · prettier `^3`.
   synchronous success by polling inside the call.
 - Rate limiting is built in and ON by default (ADR 0002, `client/http.ts`): requests are spaced
   `rateLimit.minIntervalMs` apart (3100), and a 429 on a READ is retried up to 3 times honouring
-  `Retry-After`. A 429 on a WRITE is NEVER retried (a blind retry of a marketplace write causes
-  duplicate shipments) and surfaces as `BestBuyRateLimitError`. Do not add retries for writes
+  `Retry-After`; a 429 cools the whole client down, queued callers included (`client/gate.ts`).
+  A 429 on a WRITE is NEVER retried (a blind retry of a marketplace write causes duplicate
+  shipments) and surfaces as `BestBuyRateLimitError`. Reads and writes share one FIFO queue per
+  client; `maxQueueWaitMs` bounds it. Do not add retries for writes
   or for other statuses without a new ADR. Multi-request tests use `rateLimit: false` (the
   shared harness does this) or fake timers; never let a test sleep for real.
 

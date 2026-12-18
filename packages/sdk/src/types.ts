@@ -63,6 +63,13 @@ export interface BestBuyRateLimitConfig {
    */
   retryDelayMs?: number;
   /**
+   * Longest a call may sit in this client's queue before being sent, in milliseconds. When the
+   * estimated wait (spacing behind everything already queued, or a rate-limit cool-down) is
+   * longer, the call is refused up front with `BestBuyQueueWaitError` and nothing is sent.
+   * Defaults to no limit. Note the queue is shared by reads and writes in arrival order.
+   */
+  maxQueueWaitMs?: number;
+  /**
    * Longest single wait the client will sit through for a retry. A `Retry-After` above this
    * is not waited out: the 429 surfaces at once with `retryAfterMs` set so the caller can
    * decide. Defaults to 60000.

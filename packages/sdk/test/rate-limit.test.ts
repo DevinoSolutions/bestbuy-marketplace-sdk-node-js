@@ -12,10 +12,19 @@ import { createBestBuyClient } from "../src/index.js";
 import {
   BestBuyApiError,
   BestBuyNetworkError,
+  BestBuyQueueWaitError,
   BestBuyRateLimitError,
   BestBuyValidationError,
 } from "../src/errors/index.js";
-import { createMockFetch, type MockReply, type MockRoute } from "../src/testing/index.js";
+import { BestBuyHttpClient } from "../src/client/http.js";
+import { resolveConfig } from "../src/client/config.js";
+import { OPERATIONS, writeOperationNames } from "../src/operations.js";
+import {
+  createMockFetch,
+  type MockReply,
+  type MockRoute,
+  type RecordedCall,
+} from "../src/testing/index.js";
 import type { BestBuyClientConfig } from "../src/types.js";
 import { parseRetryAfter } from "../src/util.js";
 import { sampleOffer, TEST_API_KEY } from "./helpers.js";
@@ -40,6 +49,8 @@ interface Rig {
   client: ReturnType<typeof createBestBuyClient>;
   /** Fake-clock offset of every request that reached the transport, in arrival order. */
   times: number[];
+  /** The calls the transport saw, in arrival order (parallel to `times`). */
+  calls: RecordedCall[];
 }
 
 /**
@@ -75,7 +86,7 @@ function rig(
     fetch: mock.fetch,
     ...(rateLimit !== undefined ? { rateLimit } : {}),
   });
-  return { client, times };
+  return { client, times, calls: mock.calls };
 }
 
 const ACCOUNT_OK: MockReply = { status: 200, body: { shop_id: 1, shop_name: "Test shop" } };
@@ -333,6 +344,9 @@ describe("BestBuyRateLimitError", () => {
     expect(error.status).toBe(429);
     expect(error.retryable).toBe(true);
     expect(error.retryAfterMs).toBe(9_000);
+    expect(error.operation).toBe("account.get");
+    expect(error.method).toBe("GET");
+    expect(error.path).toBe("/api/account");
     const json = JSON.stringify(error);
     expect(json).toContain('"retryAfterMs":9000');
     expect(json).toContain('"attempts":1');
@@ -393,6 +407,213 @@ describe("rateLimit configuration validation", () => {
   it("accepts false and an empty object", () => {
     expect(() => createBestBuyClient({ apiKey: "k", rateLimit: false })).not.toThrow();
     expect(() => createBestBuyClient({ apiKey: "k", rateLimit: {} })).not.toThrow();
+  });
+});
+
+describe("cool-down covers callers that were already queued", () => {
+  it("holds a burst back for the whole Retry-After, not just the call that saw the 429", async () => {
+    const times: number[] = [];
+    let seen = 0;
+    const mock = createMockFetch([
+      {
+        method: "GET",
+        pathPattern: /^\/api\/account/,
+        reply: async () => {
+          times.push(elapsed());
+          seen += 1;
+          if (seen > 1) return ACCOUNT_OK;
+          // The first response is slow, so the rest of the burst is already queued on slots
+          // (t = 1000, 2000, 3000) when the 429 finally arrives at t = 500.
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          return rateLimited("30");
+        },
+      },
+    ]);
+    const client = createBestBuyClient({
+      apiKey: TEST_API_KEY,
+      fetch: mock.fetch,
+      rateLimit: { minIntervalMs: 1_000 },
+    });
+    const burst = Promise.all([0, 1, 2, 3].map(() => client.account.get()));
+    await advance(120_000);
+    await burst;
+    expect(times[0]).toBe(0);
+    // Everything after the first request, queued callers and the retry alike, waits for the
+    // cool-down that began at t = 500 and lasts 30 s.
+    expect(times.slice(1).every((t) => t >= 30_500)).toBe(true);
+    expect(times).toHaveLength(5); // 4 callers + 1 retry: no queued call burned its own retry
+  });
+});
+
+describe("an aborted caller releases its slot", () => {
+  it("lets the next call go at its normal turn after 50 queued reads are aborted", async () => {
+    const { client, times } = rig({ minIntervalMs: 1_000 }, { account: [ACCOUNT_OK] });
+    await client.account.get();
+    const controllers = Array.from({ length: 50 }, () => new AbortController());
+    const queued = controllers.map((controller) =>
+      client.account.get({ signal: controller.signal }).catch((error: unknown) => error),
+    );
+    await advance(100);
+    for (const controller of controllers) controller.abort();
+    const outcomes = await Promise.all(queued);
+    expect(outcomes.every((outcome) => outcome instanceof BestBuyNetworkError)).toBe(true);
+    const next = client.account.get();
+    await advance(900);
+    await next;
+    // Without the fix this would be 51 s: 50 dead slots ahead of it.
+    expect(times).toEqual([0, 1_000]);
+  });
+
+  it("aborts during a retry sleep: rejects, and never sends the replay", async () => {
+    const { client, times } = rig(
+      { minIntervalMs: 0 },
+      { account: [rateLimited("10"), ACCOUNT_OK] },
+    );
+    const controller = new AbortController();
+    const settled = client.account.get({ signal: controller.signal }).catch((err: unknown) => err);
+    await advance(5_000); // the 429 has been seen; the replay is asleep for the other 5 s
+    controller.abort();
+    const error = await settled;
+    expect(error).toBeInstanceOf(BestBuyNetworkError);
+    expect((error as BestBuyNetworkError).timedOut).toBe(false);
+    await advance(60_000);
+    expect(times).toEqual([0]);
+  });
+});
+
+describe("a write's 429 with a Retry-After too long to wait out", () => {
+  it("is surfaced at once and not replayed, but the cool-down is still recorded", async () => {
+    const { client, times } = rig(
+      { minIntervalMs: 0, maxRetryWaitMs: 60_000 },
+      { ship: [rateLimited("120"), { status: 204 }] },
+    );
+    const error = await client.orders.ship("ORDER-1").catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(BestBuyRateLimitError);
+    expect((error as BestBuyRateLimitError).retryAfterMs).toBe(120_000);
+    expect((error as BestBuyRateLimitError).attempts).toBe(1);
+    expect(times).toEqual([0]);
+
+    // The next request of any kind, e.g. the next ship in a loop, waits out the real 120 s.
+    const next = client.account.get();
+    await advance(119_999);
+    expect(times).toEqual([0]);
+    await advance(1);
+    await next;
+    expect(times).toEqual([0, 120_000]);
+  });
+
+  it("a read's too-long Retry-After records the cool-down too", async () => {
+    const { client, times } = rig(
+      { minIntervalMs: 0, maxRetryWaitMs: 1_000 },
+      { account: [rateLimited("90"), ACCOUNT_OK] },
+    );
+    await client.account.get().catch(() => undefined);
+    const next = client.platform.version();
+    await advance(90_000);
+    await next;
+    expect(times).toEqual([0, 90_000]);
+  });
+});
+
+describe("maxQueueWaitMs and queue order", () => {
+  it("refuses a call up front, unsent, when its estimated wait exceeds the limit", async () => {
+    const { client, times } = rig(
+      { minIntervalMs: 1_000, maxQueueWaitMs: 1_500 },
+      { account: [ACCOUNT_OK], ship: [{ status: 204 }] },
+    );
+    const reads = [client.account.get(), client.account.get()];
+    // Estimated wait for a third caller: behind the interval and one queued read = 2000 ms.
+    const error = await client.orders.ship("ORDER-1").catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(BestBuyQueueWaitError);
+    expect((error as BestBuyQueueWaitError).maxQueueWaitMs).toBe(1_500);
+    expect((error as BestBuyQueueWaitError).estimatedWaitMs).toBe(2_000);
+    expect(JSON.stringify(error)).not.toContain(TEST_API_KEY);
+    await advance(5_000);
+    await Promise.all(reads);
+    expect(times).toEqual([0, 1_000]); // the refused write never reached the transport
+  });
+
+  it("is unlimited by default: a write issued after a bulk read loop waits its turn", async () => {
+    const { client, times, calls } = rig(
+      { minIntervalMs: 1_000 },
+      { account: [ACCOUNT_OK], ship: [{ status: 204 }] },
+    );
+    const reads = [client.account.get(), client.account.get(), client.account.get()];
+    const write = client.orders.ship("ORDER-1");
+    await advance(3_000);
+    await Promise.all([...reads, write]);
+    expect(times).toEqual([0, 1_000, 2_000, 3_000]);
+    expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "GET", "PUT"]);
+  });
+
+  it("a separate client for writes is not queued behind the reads", async () => {
+    const readClient = rig({ minIntervalMs: 1_000 }, { account: [ACCOUNT_OK] });
+    const writeClient = rig({ minIntervalMs: 1_000 }, { ship: [{ status: 204 }] });
+    const reads = [0, 1, 2].map(() => readClient.client.account.get());
+    const write = writeClient.client.orders.ship("ORDER-1");
+    await advance(2_000);
+    await Promise.all([...reads, write]);
+    expect(writeClient.times).toEqual([0]);
+    expect(readClient.times).toEqual([0, 1_000, 2_000]);
+  });
+
+  it("a retry that cannot get a slot in time reports the 429 that caused it", async () => {
+    const { client, times } = rig(
+      { minIntervalMs: 0, maxQueueWaitMs: 5_000 },
+      { account: [rateLimited("30"), ACCOUNT_OK] },
+    );
+    const error = await client.account.get().catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(BestBuyRateLimitError);
+    expect((error as BestBuyRateLimitError).attempts).toBe(1);
+    expect(times).toEqual([0]);
+  });
+
+  it("rejects an invalid maxQueueWaitMs", () => {
+    expect(() => createBestBuyClient({ apiKey: "k", rateLimit: { maxQueueWaitMs: -1 } })).toThrow(
+      BestBuyValidationError,
+    );
+  });
+});
+
+describe("every write operation: a 429 is never replayed", () => {
+  const writes = writeOperationNames();
+
+  it("covers a non-empty, table-derived set of writes", () => {
+    expect(writes.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it.each(writes)("%s", async (name) => {
+    const SECRET_ID = "SECRET-ID-123";
+    const calls: string[] = [];
+    const http = new BestBuyHttpClient(
+      resolveConfig({
+        apiKey: TEST_API_KEY,
+        rateLimit: { minIntervalMs: 0, maxRetries: 5 },
+        fetch: (async (input: Parameters<typeof fetch>[0]) => {
+          calls.push(String(input));
+          return new Response(JSON.stringify({ message: "slow down" }), {
+            status: 429,
+            headers: { "retry-after": "1" },
+          });
+        }) as typeof fetch,
+      }),
+    );
+    const pathParams = Object.fromEntries(
+      [...OPERATIONS[name].path.matchAll(/\{(\w+)\}/g)].map((match) => [match[1] ?? "", SECRET_ID]),
+    );
+    const settled = http.requestJson({ operation: name, pathParams }).catch((err: unknown) => err);
+    await advance(120_000);
+    const error = await settled;
+    expect(calls).toHaveLength(1);
+    expect(error).toBeInstanceOf(BestBuyRateLimitError);
+    const limited = error as BestBuyRateLimitError;
+    expect(limited.attempts).toBe(1);
+    expect(limited.operation).toBe(name);
+    expect(limited.method).toBe(OPERATIONS[name].method);
+    expect(limited.path).toBe(OPERATIONS[name].path);
+    // Path TEMPLATE only: the id that was substituted into the URL never reaches the error.
+    expect(JSON.stringify(limited)).not.toContain(SECRET_ID);
+    expect(limited.message).not.toContain(SECRET_ID);
   });
 });
 

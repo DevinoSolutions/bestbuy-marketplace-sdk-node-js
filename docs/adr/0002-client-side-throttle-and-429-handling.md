@@ -41,15 +41,18 @@ Verified against Mirakl's published seller API reference
 
 ## Decision
 
-**One gate per client, on by default.** Every request, read or write, waits for a slot on a
-gate that hands out start times at least `rateLimit.minIntervalMs` apart (default **3100 ms**).
-The first request is never delayed. Concurrent callers are queued in call order. The default is
-the pace the raw scripts converged on, and it is **not** derived from the per-endpoint maximums
-above: for some endpoints (P11's 5 per minute, the once-a-day reference reads) 3.1 s is faster
-than Mirakl's own guidance. The live passes read P11 and the others at 3.3 s without a 429, so
-the documented maximums are evidently not enforced to the letter, but a caller that polls one
-endpoint repeatedly (an import-status loop, say) should still follow that endpoint's guidance
-and raise `minIntervalMs` or sleep between polls. It is a constructor option, not a constant.
+**One gate per client, on by default.** Every request, read or write, waits in one FIFO queue.
+The head is released when at least `rateLimit.minIntervalMs` (default **3100 ms**) has passed
+since the previous release and any cool-down has ended; both are checked at release time, not
+when the caller joins the queue. The first request is never delayed. Time is measured with
+`performance.now()` (monotonic), so a wall-clock step cannot stretch or collapse a wait. The
+default is the pace the raw scripts converged on, and it is **not** derived from the
+per-endpoint maximums above: for some endpoints (P11's 5 per minute, the once-a-day reference
+reads) 3.1 s is faster than Mirakl's own guidance. The live passes read P11 and the others at
+3.3 s without a 429, so the documented maximums are evidently not enforced to the letter, but a
+caller that polls one endpoint repeatedly (an import-status loop, say) should still follow
+that endpoint's guidance and raise `minIntervalMs` or sleep between polls. It is a constructor
+option, not a constant.
 
 **A 429 on a read is retried, boundedly.** The retry waits for `Retry-After` when present and
 valid (seconds or an HTTP date), otherwise for `retryDelayMs` (default 5000) doubled per
@@ -62,14 +65,30 @@ the caller decides.
 rate limited may or may not have been applied, and replaying one is how duplicate shipments and
 duplicate refunds happen. It surfaces as an error on the first 429, whatever `maxRetries` says.
 
-**A 429 cools the whole client.** When a 429 is seen and the wait is acceptable, the gate's
-next slot moves out by that wait, so other callers queue behind the cool-down instead of
-walking into the same wall. This applies after a rate-limited write too (the write itself is
-still not retried).
+**A 429 cools the whole client, queued callers included.** Whenever a 429 carries a usable
+`Retry-After`, the client records a cool-down of exactly that long, regardless of whether the
+call is a read or a write, whether it will be replayed, and whether the wait is short enough to
+sleep through (a write that gets `Retry-After: 120` is surfaced at once and not replayed, but
+the next request still waits the 120 s). Without a header, the fallback delay is recorded only
+when it is within `maxRetryWaitMs`. Because the gate checks the cool-down when each caller
+reaches the front, requests already queued behind the one that drew the 429 wait it out too
+and do not each burn a retry.
+
+**An aborted caller leaves the queue.** A call whose `AbortSignal` fires while it waits is
+removed and consumes no slot, so the callers behind it move up at once; it rejects with a
+`BestBuyNetworkError` (`timedOut: false`).
+
+**The queue is shared by reads and writes, first come first served, and can be bounded.** A
+write issued after a bulk read loop waits behind it. `rateLimit.maxQueueWaitMs` (default: no
+limit, so behaviour is unchanged) refuses a call up front, unsent, with `BestBuyQueueWaitError`
+when its estimated wait exceeds the limit. The recommended pattern for writes that must not
+queue behind reads is a separate client instance (its own queue) and/or a caller `AbortSignal`.
+A replay that can no longer get a slot within `maxQueueWaitMs` surfaces the 429 that caused it.
 
 **A typed error.** `BestBuyRateLimitError extends BestBuyApiError`: `status` is 429,
-`retryable` stays true, and it adds `retryAfterMs` (when the header was usable) and `attempts`
-(requests sent for the call). Existing `instanceof BestBuyApiError` handling keeps working.
+`retryable` stays true, and it adds `retryAfterMs` (when the header was usable), `attempts`
+(requests sent for the call) and `method`, `path` (the template, never a filled-in id) and
+`operation` (the `OPERATIONS` key). Existing `instanceof BestBuyApiError` handling keeps working.
 
 **Off switch.** `rateLimit: false` disables pacing and retrying entirely. Individual knobs can
 be zeroed (`minIntervalMs: 0`, `maxRetries: 0`).
@@ -81,7 +100,8 @@ waiting and rejects with a `BestBuyNetworkError` (`timedOut: false`).
 ## Consequences
 
 - A bulk read loop (`listAll`, per-SKU lookups) is paced for free, and a 429 mid-loop recovers
-  instead of killing the run. At the default, a 100-page `listAll` takes about five minutes.
+  instead of killing the run. At the default, a 100-page `listAll` takes about five minutes,
+  and anything else issued on the same client meanwhile (writes included) queues behind it.
   That is the cost of not tripping the limit; raise or zero `minIntervalMs` where the endpoint
   is known to tolerate more.
 - The gate is per client instance. Two clients, or two processes, do not coordinate. A script

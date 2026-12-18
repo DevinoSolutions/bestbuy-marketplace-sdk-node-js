@@ -77,6 +77,12 @@ export interface BestBuyRateLimitErrorInit extends BestBuyApiErrorInit {
   retryAfterMs?: number;
   /** How many requests the SDK sent for this call before giving up (>= 1). */
   attempts?: number;
+  /** HTTP method of the rate-limited operation. */
+  method: string;
+  /** Path TEMPLATE of the operation, e.g. `/api/orders/{order_id}/ship`; never a filled-in id. */
+  path: string;
+  /** SDK operation name, e.g. `orders.ship`. */
+  operation: string;
 }
 
 /**
@@ -95,16 +101,65 @@ export class BestBuyRateLimitError extends BestBuyApiError {
   readonly retryAfterMs?: number;
   /** Requests sent for this call, including the one that produced this error. */
   readonly attempts: number;
+  /** HTTP method of the rate-limited operation. */
+  readonly method: string;
+  /** Path template (`{placeholders}` unfilled): no order numbers, no query string. */
+  readonly path: string;
+  /** SDK operation name (`orders.ship`), the key into `OPERATIONS`. */
+  readonly operation: string;
 
   constructor(message: string, init: BestBuyRateLimitErrorInit) {
     super(429, message, init);
     this.name = "BestBuyRateLimitError";
     this.retryAfterMs = init.retryAfterMs;
     this.attempts = init.attempts ?? 1;
+    this.method = init.method;
+    this.path = init.path;
+    this.operation = init.operation;
   }
 
   override toJSON(): Record<string, unknown> {
-    return { ...super.toJSON(), retryAfterMs: this.retryAfterMs, attempts: this.attempts };
+    return {
+      ...super.toJSON(),
+      retryAfterMs: this.retryAfterMs,
+      attempts: this.attempts,
+      method: this.method,
+      path: this.path,
+      operation: this.operation,
+    };
+  }
+}
+
+/** Options for {@link BestBuyQueueWaitError}. */
+export interface BestBuyQueueWaitErrorInit extends BestBuyErrorInit {
+  /** Estimated wait for a request slot when the call was refused, in milliseconds. */
+  estimatedWaitMs: number;
+  /** The configured `rateLimit.maxQueueWaitMs` it exceeded. */
+  maxQueueWaitMs: number;
+}
+
+/**
+ * The call was refused BEFORE anything was sent: the client's request queue (spacing plus any
+ * rate-limit cool-down) was further away than `rateLimit.maxQueueWaitMs`. Safe to retry later
+ * or on another client; nothing reached the API.
+ */
+export class BestBuyQueueWaitError extends BestBuyError {
+  readonly estimatedWaitMs: number;
+  readonly maxQueueWaitMs: number;
+
+  constructor(message: string, init: BestBuyQueueWaitErrorInit) {
+    super(message, init);
+    this.name = "BestBuyQueueWaitError";
+    this.estimatedWaitMs = init.estimatedWaitMs;
+    this.maxQueueWaitMs = init.maxQueueWaitMs;
+  }
+
+  override toJSON(): Record<string, unknown> {
+    return {
+      ...super.toJSON(),
+      estimatedWaitMs: this.estimatedWaitMs,
+      maxQueueWaitMs: this.maxQueueWaitMs,
+    };
   }
 }
 

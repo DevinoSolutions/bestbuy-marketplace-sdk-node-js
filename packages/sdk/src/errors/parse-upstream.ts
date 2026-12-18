@@ -74,7 +74,10 @@ export function apiErrorFromResponse(args: {
   status: number;
   text: string;
   method: string;
+  /** Path template, e.g. `/api/orders/{order_id}/ship`. */
   path: string;
+  /** SDK operation name, e.g. `orders.ship`. */
+  operation: string;
   requestId?: string;
   /** Parsed `Retry-After`, in ms. Only used for 429. */
   retryAfterMs?: number;
@@ -93,6 +96,9 @@ export function apiErrorFromResponse(args: {
   if (args.status === 429) {
     return new BestBuyRateLimitError(message, {
       ...init,
+      method: args.method,
+      path: args.path,
+      operation: args.operation,
       ...(args.retryAfterMs !== undefined ? { retryAfterMs: args.retryAfterMs } : {}),
       ...(args.attempts !== undefined ? { attempts: args.attempts } : {}),
     });

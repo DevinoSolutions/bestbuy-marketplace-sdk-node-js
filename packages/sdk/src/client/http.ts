@@ -19,12 +19,14 @@ import { OPERATIONS, type OperationName } from "../operations.js";
 import {
   BestBuyNetworkError,
   BestBuyValidationError,
+  BestBuyQueueWaitError,
   type BestBuyApiError,
 } from "../errors/index.js";
 import { apiErrorFromResponse } from "../errors/parse-upstream.js";
 import { parseRetryAfter, redact } from "../util.js";
 import type { RequestOptions } from "../types.js";
 import type { ResolvedConfig } from "./config.js";
+import { GateAbortError, RequestGate } from "./gate.js";
 
 /** Query values the SDK knows how to serialize. `undefined` entries are dropped. */
 export type QueryValue = string | number | boolean | undefined;
@@ -59,31 +61,14 @@ function fillPath(template: string, params: Record<string, string> | undefined):
   });
 }
 
-/** Resolves after `ms`, or rejects with `signal.reason` as soon as the signal aborts. */
-function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted === true) {
-      reject(signal.reason);
-      return;
-    }
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 /** Thin HTTP layer shared by every module API. */
 export class BestBuyHttpClient {
-  /** Earliest time (epoch ms) the next request may start. Advanced by {@link awaitSlot}. */
-  private nextSlotAt = 0;
+  /** Spacing, cool-down and queue for every request this client sends. */
+  private readonly gate: RequestGate;
 
-  constructor(private readonly config: ResolvedConfig) {}
+  constructor(private readonly config: ResolvedConfig) {
+    this.gate = new RequestGate(config.rateLimit.minIntervalMs, config.rateLimit.maxQueueWaitMs);
+  }
 
   /** Performs the request and returns the parsed JSON body (`undefined` for 204). */
   async requestJson(spec: RequestSpec, options?: RequestOptions): Promise<unknown> {
@@ -124,19 +109,6 @@ export class BestBuyHttpClient {
     return url;
   }
 
-  /**
-   * Reserves the next start time on the shared gate and waits for it. The reservation is
-   * synchronous, so concurrent callers are queued in call order and each gets its own slot.
-   * A caller abort while waiting rejects with the abort reason (the slot stays spent).
-   */
-  private async awaitSlot(signal: AbortSignal | undefined): Promise<void> {
-    const now = Date.now();
-    const slot = Math.max(now, this.nextSlotAt);
-    this.nextSlotAt = slot + this.config.rateLimit.minIntervalMs;
-    if (slot > now) await sleep(slot - now, signal);
-    else if (signal?.aborted === true) throw signal.reason;
-  }
-
   private async send(
     spec: RequestSpec,
     options?: RequestOptions,
@@ -144,26 +116,38 @@ export class BestBuyHttpClient {
     const operation = OPERATIONS[spec.operation];
     const url = this.buildUrl(spec);
     const rateLimit = this.config.rateLimit;
+    const label = `${operation.method} ${operation.path}`;
     let attempts = 0;
+    let lastRateLimited: ((attempts: number) => BestBuyApiError) | undefined;
     for (;;) {
       try {
-        await this.awaitSlot(options?.signal);
+        await this.gate.acquire(options?.signal, label);
       } catch (cause) {
-        throw new BestBuyNetworkError(
-          `${operation.method} ${operation.path} was aborted by the caller while waiting to be sent`,
-          { timedOut: false, cause },
-        );
+        // A retry that can no longer get a slot in time reports the 429 that caused it.
+        if (cause instanceof BestBuyQueueWaitError && lastRateLimited !== undefined) {
+          throw lastRateLimited(attempts);
+        }
+        if (cause instanceof GateAbortError) {
+          throw new BestBuyNetworkError(
+            `${label} was aborted by the caller while waiting to be sent`,
+            { timedOut: false, cause: cause.reason },
+          );
+        }
+        throw cause;
       }
       attempts += 1;
       const result = await this.attempt(spec, url, options);
       if (result.kind === "done") return result.value;
 
-      // Rate limited. The cool-down applies to the whole client, not just this call: other
-      // callers queue behind it instead of walking into the same wall.
+      // Rate limited. The cool-down applies to the whole client, queued callers included: the
+      // gate re-checks it when each of them reaches the front. A real Retry-After is always
+      // recorded, even when it is too long to sleep through and even for a write that will not
+      // be replayed, so a loop of calls does not walk into the same 429 again.
       const { retryAfterMs, build } = result;
+      lastRateLimited = build;
       const waitMs = retryAfterMs ?? rateLimit.retryDelayMs * 2 ** (attempts - 1);
       const waitable = waitMs <= rateLimit.maxRetryWaitMs;
-      if (waitable) this.nextSlotAt = Math.max(this.nextSlotAt, Date.now() + waitMs);
+      if (retryAfterMs !== undefined || waitable) this.gate.coolDown(waitMs);
       // Only reads are replayed. A write that was 429'd may or may not have been applied.
       if (operation.access === "read" && waitable && attempts <= rateLimit.maxRetries) continue;
       throw build(attempts);
@@ -267,6 +251,7 @@ export class BestBuyHttpClient {
         text,
         method: operation.method,
         path: operation.path,
+        operation: spec.operation,
         ...(requestId !== undefined ? { requestId } : {}),
       };
       if (response.status !== 429) throw apiErrorFromResponse(failure);
