@@ -15,7 +15,12 @@
     "ecommerce",
     "seller",
     "offers",
-    "marka"
+    "marka",
+    "api",
+    "typescript",
+    "nodejs",
+    "best-buy-canada",
+    "orders"
   ],
   "sideEffects": false,
   "main": "./dist/index.js",
@@ -54,7 +59,7 @@
     "url": "git+https://github.com/DevinoSolutions/bestbuy-marketplace-sdk-node-js.git",
     "directory": "packages/sdk"
   },
-  "homepage": "https://github.com/DevinoSolutions/bestbuy-marketplace-sdk-node-js#readme",
+  "homepage": "https://docs.joinmarka.com/docs/sdks/bestbuy",
   "bugs": {
     "url": "https://github.com/DevinoSolutions/bestbuy-marketplace-sdk-node-js/issues"
   }
