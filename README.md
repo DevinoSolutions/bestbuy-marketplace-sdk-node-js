@@ -9,6 +9,8 @@ catalog metadata, shipping reference data and orders.
 - Runtime: Node >= 22.12, ESM only
 - Runtime dependencies: `zod` (that is the whole list)
 
+> **Documentation:** [https://docs.joinmarka.com/docs/sdks/bestbuy](https://docs.joinmarka.com/docs/sdks/bestbuy) · [all Marka SDKs](https://docs.joinmarka.com/docs/sdks)
+
 > **Reads are live-verified; writes are verified only where the contracts doc says so.** Every
 > read endpoint was called against a real Best Buy Canada seller account and its response
 > shape recorded in
@@ -258,6 +260,8 @@ scripts/               secret scan, read-only guard, export verification
 
 The root package is a private monorepo (`workspaces: packages/*`) so an MCP server package can
 be added alongside the SDK later without restructuring.
+
+Prefer not to write the integration yourself? Marka (https://joinmarka.com) is the hosted product from the same team.
 
 ## License
 

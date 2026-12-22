@@ -2,6 +2,8 @@
 
 > Part of [Marka](https://joinmarka.com). This is an unofficial community SDK and is not affiliated with, endorsed by, or sponsored by Best Buy.
 
+> **Documentation:** [https://docs.joinmarka.com/docs/sdks/bestbuy](https://docs.joinmarka.com/docs/sdks/bestbuy) · [all Marka SDKs](https://docs.joinmarka.com/docs/sdks)
+
 Thin, typed, transport-independent client for the **Best Buy Canada Marketplace** seller API
 (a Mirakl Marketplace Platform instance). Offers, products, catalog metadata, shipping
 reference data and orders.
@@ -37,3 +39,5 @@ Testing helpers (a route-driven mock `fetch`) live at
 Full documentation, safety rules and the endpoint contracts are in the repository README.
 
 MIT
+
+Prefer not to write the integration yourself? Marka (https://joinmarka.com) is the hosted product from the same team.
