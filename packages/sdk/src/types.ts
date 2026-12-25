@@ -242,7 +242,12 @@ export type ProductIdType = "UPC-A" | "UPC" | "EAN" | "SKU" | "SHOP_SKU";
  * {@link OfferDiscountInput} for the write side.
  */
 export interface OfferDiscount {
-  discount_price?: number;
+  /**
+   * The discounted unit price. `null` when the discount is expressed through `ranges` (the
+   * official OF21 example returns it that way); not to be read when a range has a quantity
+   * threshold above one.
+   */
+  discount_price?: number | null;
   /** ISO-8601 timestamp. */
   start_date?: string | null;
   /** ISO-8601 timestamp. */
@@ -252,14 +257,53 @@ export interface OfferDiscount {
   ranges?: { price: number; quantity_threshold: number }[] | null;
 }
 
-/** A time-boxed promotional price as accepted by `offers.update`. */
+/**
+ * A time-boxed promotional price as accepted by `offers.update` (OF24 `discount`).
+ *
+ * Mirakl: "Offer update: if not provided, existing data will be deleted" — a line that leaves
+ * this object out wipes the discount the offer currently has. `price` is "not to be used when
+ * ranges are specified". `start_date` / `end_date` "may be required when a discount price is
+ * set, check platform configuration".
+ */
 export interface OfferDiscountInput {
-  price: number;
+  /** The discounted unit price. Leave it out when `ranges` is used. */
+  price?: number;
   /** ISO-8601 timestamp. */
   start_date?: string;
   /** ISO-8601 timestamp. */
   end_date?: string;
-  ranges?: { price: number; quantity_threshold: number }[];
+  /** Per-quantity discount prices, e.g. `{ price: 44, quantity_threshold: 10 }`. */
+  ranges?: readonly { price: number; quantity_threshold: number }[];
+}
+
+/** One volume tier of an {@link OfferAllPricesInput} entry (OF24 `all_prices[].volume_prices[]`). */
+export interface OfferVolumePriceInput {
+  /** The quantity from which the tier applies. A positive integer. */
+  quantity_threshold: number;
+  /** The unit price for this tier, discounts excluded. Required by Mirakl. */
+  unit_origin_price: number;
+  /** The unit price for this tier while the discount runs. */
+  unit_discount_price?: number | null;
+}
+
+/**
+ * One entry of the OF24 `all_prices` array: the default prices (`channel_code` null) or the
+ * prices of one channel, each with optional volume tiers and discount dates.
+ *
+ * **Operator caveat:** Best Buy Canada has volume pricing switched off platform-side, so a
+ * tier above quantity 1 may be rejected by this operator. The SDK sends what it is given; the
+ * rejection, if any, shows up in the OF03 error report.
+ */
+export interface OfferAllPricesInput {
+  /** The channel the prices apply to; `null` sets the default prices. */
+  channel_code?: string | null;
+  unit_origin_price?: number;
+  unit_discount_price?: number | null;
+  /** ISO-8601 timestamp, or `null` for no discount. */
+  discount_start_date?: string | null;
+  /** ISO-8601 timestamp, or `null` for no discount. */
+  discount_end_date?: string | null;
+  volume_prices?: readonly OfferVolumePriceInput[];
 }
 
 /** A quantity-threshold tier inside a pricing block. */
@@ -357,6 +401,15 @@ export interface Offer {
   offer_additional_fields?: AdditionalField[];
   warehouses?: OfferWarehouse[] | null;
   product_references?: ProductReference[];
+  /**
+   * Documented by Mirakl on OF21 but never returned by Best Buy Canada (live 2026-10-10); kept
+   * optional so `offers.buildUpdateFromOffer` can restate them if an operator change adds them.
+   */
+  internal_description?: string | null;
+  min_order_quantity?: number | null;
+  max_order_quantity?: number | null;
+  package_quantity?: number | null;
+  product_tax_code?: string | null;
 }
 
 /** One offer condition configured by the operator. */
@@ -405,18 +458,50 @@ export interface OfferUpdateEntry {
   description?: string;
   min_quantity_alert?: number;
   leadtime_to_ship?: number;
+  /**
+   * The offer's current discount. **OF24 replaces the whole line: a record without this object
+   * deletes the discount the offer has** (Mirakl: "if not provided, existing data will be
+   * deleted"). Any price or quantity change on a discounted offer must carry it —
+   * `offers.buildUpdateFromOffer` does.
+   */
   discount?: OfferDiscountInput;
+  /**
+   * Channel and volume prices (OF24 `all_prices`). Omitted on an offer that only has a default
+   * price and a plain discount; `offers.buildUpdateFromOffer` carries it when the read holds
+   * channel prices or volume tiers above quantity 1.
+   */
+  all_prices?: readonly OfferAllPricesInput[];
   price_additional_info?: string;
   /** ISO-8601 timestamp. */
   available_started?: string;
   /** ISO-8601 timestamp. */
   available_ended?: string;
+  /** Mirakl resets it to `false` when a line leaves it out. */
+  allow_quote_requests?: boolean;
+  internal_description?: string;
+  min_order_quantity?: number;
+  max_order_quantity?: number;
+  package_quantity?: number;
+  product_tax_code?: string;
 }
 
 /** Payload for `offers.update`. */
 export interface OfferUpdateInput {
   offers: readonly OfferUpdateEntry[];
 }
+
+/**
+ * What a caller may change when rebuilding an offer line with `offers.buildUpdateFromOffer`.
+ * Every key is optional and `undefined` means "leave as read". `shop_sku` and `update_delete`
+ * cannot be changed (the helper never emits a delete). `discount: null` and `all_prices: null`
+ * deliberately drop that object from the line; leaving the key out carries the read value.
+ */
+export type OfferUpdateChanges = Partial<
+  Omit<OfferUpdateEntry, "shop_sku" | "update_delete" | "discount" | "all_prices">
+> & {
+  discount?: OfferDiscountInput | null;
+  all_prices?: readonly OfferAllPricesInput[] | null;
+};
 
 /** How an uploaded offer file is applied. */
 export type OfferImportMode = "NORMAL" | "PARTIAL_UPDATE" | "REPLACE";
@@ -501,6 +586,18 @@ export interface OffersApi {
   export(params?: OfferExportParams, options?: RequestOptions): Promise<string>;
   /** `OF24` — `POST /api/offers`. **WRITE**, asynchronous. */
   update(input: OfferUpdateInput, options?: RequestOptions): Promise<ImportTicket>;
+  /**
+   * PURE (no request). Builds a complete OF24 record from an OF21/OF22 read, applying only
+   * `changes`, so nothing the offer currently has is dropped by the full-replace write: the
+   * active `discount`, channel/volume `all_prices`, logistic class, lead time, additional
+   * fields, availability dates and the rest are copied across.
+   *
+   * The base `price` is the offer's ORIGIN price (`discount.origin_price`, else the default
+   * `all_prices` unit origin price), not the top-level `price` of a discounted read, which is
+   * the discounted price. Throws `BestBuyValidationError` when the read lacks what OF24
+   * requires (`product_sku`, `state_code`) unless `changes` supplies it.
+   */
+  buildUpdateFromOffer(offer: Offer, changes?: OfferUpdateChanges): OfferUpdateEntry;
   /** `OF01` — `POST /api/offers/imports`. **WRITE**, asynchronous. */
   importFile(input: OfferImportFileInput, options?: RequestOptions): Promise<ImportTicket>;
   /** `OF02` — `GET /api/offers/imports/{import_id}`. */

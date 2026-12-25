@@ -60,7 +60,8 @@ const additionalFieldSchema = z.looseObject({
  * OF24 write payload spells the same idea `price` — that asymmetry is upstream's.
  */
 const discountSchema = z.looseObject({
-  discount_price: z.number().optional(),
+  // `null` when the discount is expressed through `ranges` (official OF21 example).
+  discount_price: z.number().nullish(),
   start_date: z.string().nullish(),
   end_date: z.string().nullish(),
   origin_price: z.number().nullish(),
@@ -222,6 +223,12 @@ export const offerSchema = z.looseObject({
     .array(z.looseObject({ code: z.string(), quantity: z.number().optional() }))
     .nullish(),
   product_references: z.array(productReferenceSchema).optional(),
+  // Documented by Mirakl, not returned by this operator (live 2026-10-10).
+  internal_description: z.string().nullish(),
+  min_order_quantity: z.number().nullish(),
+  max_order_quantity: z.number().nullish(),
+  package_quantity: z.number().nullish(),
+  product_tax_code: z.string().nullish(),
 });
 
 export const offerListSchema = z.looseObject({

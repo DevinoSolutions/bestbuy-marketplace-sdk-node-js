@@ -6,6 +6,8 @@ import type {
   OfferImportStatus,
   OfferListParams,
   OfferState,
+  OfferUpdateChanges,
+  OfferUpdateEntry,
   OfferUpdateInput,
   OffersApi,
   Page,
@@ -22,6 +24,7 @@ import {
 } from "../schemas/wire.js";
 import { joinList, requireIdentifier, requireNonEmptyArray, toBlob } from "../schemas/inputs.js";
 import { normalizePageParams, paginate, type ResolvedPageParams } from "../pagination.js";
+import { buildUpdateFromOffer, validateOfferPricing } from "./pricing.js";
 
 function listQuery(params: OfferListParams | undefined, page: ResolvedPageParams) {
   const query: Record<string, QueryValue> = { max: page.max, offset: page.offset };
@@ -85,10 +88,16 @@ export function createOffersApi(http: BestBuyHttpClient): OffersApi {
       return http.requestText({ operation: "offers.export", query }, options);
     },
 
+    // PURE: no request. Restates an OF21 read as a complete OF24 record (full-replace safe).
+    buildUpdateFromOffer(offer: Offer, changes?: OfferUpdateChanges): OfferUpdateEntry {
+      return buildUpdateFromOffer(offer, changes);
+    },
+
     // WRITE. Asynchronous upstream: the response only acknowledges the import; poll
     // `getImport` for the outcome.
     async update(input: OfferUpdateInput, options?: RequestOptions): Promise<ImportTicket> {
       requireNonEmptyArray(input?.offers ?? [], "offers", "offers.update");
+      validateOfferPricing(input.offers, "offers.update");
       const raw = await http.requestJson(
         { operation: "offers.update", json: { offers: input.offers } },
         options,
