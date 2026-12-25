@@ -1,0 +1,443 @@
+{
+  "offers": [
+    {
+      "active": true,
+      "all_prices": [
+        {
+          "channel_code": null,
+          "discount_start_date": "2026-12-01T05:00:00Z",
+          "discount_end_date": "2027-01-05T04:59:59Z",
+          "price": 89.0,
+          "unit_discount_price": 89.0,
+          "unit_origin_price": 100.0,
+          "volume_prices": [
+            {
+              "price": 89.0,
+              "quantity_threshold": 1,
+              "unit_discount_price": 89.0,
+              "unit_origin_price": 100.0
+            }
+          ]
+        }
+      ],
+      "allow_quote_requests": false,
+      "applicable_pricing": {
+        "channel_code": null,
+        "discount_start_date": "2026-12-01T05:00:00Z",
+        "discount_end_date": "2027-01-05T04:59:59Z",
+        "price": 89.0,
+        "unit_discount_price": 89.0,
+        "unit_origin_price": 100.0,
+        "volume_prices": [
+          {
+            "price": 89.0,
+            "quantity_threshold": 1,
+            "unit_discount_price": 89.0,
+            "unit_origin_price": 100.0
+          }
+        ]
+      },
+      "category_code": "CAT_1084",
+      "category_label": "Hard Drives",
+      "channels": ["INIT"],
+      "currency_iso_code": "CAD",
+      "description": "Example description",
+      "discount": {
+        "discount_price": 89.0,
+        "end_date": "2027-01-05T04:59:59Z",
+        "origin_price": 100.0,
+        "ranges": null,
+        "start_date": "2026-12-01T05:00:00Z"
+      },
+      "fulfillment": {
+        "center": {
+          "code": "DEFAULT"
+        }
+      },
+      "inactivity_reasons": [],
+      "leadtime_to_ship": 2,
+      "logistic_class": {
+        "code": "SMALL",
+        "label": "Small Box (0.5 - 3.0kg/1.1 to 6.6Lbs)"
+      },
+      "min_shipping_price": 0,
+      "min_shipping_price_additional": 0,
+      "min_shipping_type": "M",
+      "min_shipping_zone": "BCLocal",
+      "msrp": null,
+      "offer_additional_fields": [
+        {
+          "code": "manufacturer-warranty",
+          "type": "REGEX",
+          "value": "365"
+        }
+      ],
+      "offer_id": 100000011,
+      "price": 89.0,
+      "price_additional_info": "Example price note",
+      "product_brand": "ExampleBrand",
+      "product_description": "Example product description.",
+      "product_references": [
+        {
+          "reference": "000000000011",
+          "reference_type": "UPC-A"
+        }
+      ],
+      "product_sku": "20000011",
+      "product_title": "Example Product P1",
+      "quantity": 6,
+      "shipping_deadline": "2026-12-30T06:59:59.999Z",
+      "shop_sku": "SHOP-SKU-P1",
+      "state_code": "11",
+      "total_price": 89.0,
+      "warehouses": null,
+      "min_quantity_alert": 1
+    },
+    {
+      "active": true,
+      "all_prices": [
+        {
+          "channel_code": null,
+          "discount_start_date": "2026-12-01T05:00:00Z",
+          "discount_end_date": "2027-01-05T04:59:59Z",
+          "price": 49.0,
+          "unit_discount_price": 49.0,
+          "unit_origin_price": 50.0,
+          "volume_prices": [
+            {
+              "price": 49.0,
+              "quantity_threshold": 1,
+              "unit_discount_price": 49.0,
+              "unit_origin_price": 50.0
+            },
+            {
+              "price": 44.0,
+              "quantity_threshold": 10,
+              "unit_discount_price": 44.0,
+              "unit_origin_price": 45.0
+            },
+            {
+              "price": 39.0,
+              "quantity_threshold": 50,
+              "unit_discount_price": 39.0,
+              "unit_origin_price": 40.0
+            }
+          ]
+        }
+      ],
+      "allow_quote_requests": false,
+      "applicable_pricing": {
+        "channel_code": null,
+        "discount_start_date": "2026-12-01T05:00:00Z",
+        "discount_end_date": "2027-01-05T04:59:59Z",
+        "price": 49.0,
+        "unit_discount_price": 49.0,
+        "unit_origin_price": 50.0,
+        "volume_prices": [
+          {
+            "price": 49.0,
+            "quantity_threshold": 1,
+            "unit_discount_price": 49.0,
+            "unit_origin_price": 50.0
+          },
+          {
+            "price": 44.0,
+            "quantity_threshold": 10,
+            "unit_discount_price": 44.0,
+            "unit_origin_price": 45.0
+          },
+          {
+            "price": 39.0,
+            "quantity_threshold": 50,
+            "unit_discount_price": 39.0,
+            "unit_origin_price": 40.0
+          }
+        ]
+      },
+      "category_code": "CAT_1084",
+      "category_label": "Hard Drives",
+      "channels": ["INIT"],
+      "currency_iso_code": "CAD",
+      "description": null,
+      "discount": {
+        "discount_price": null,
+        "end_date": "2027-01-05T04:59:59Z",
+        "origin_price": 50.0,
+        "ranges": [
+          {
+            "price": 49.0,
+            "quantity_threshold": 1
+          },
+          {
+            "price": 44.0,
+            "quantity_threshold": 10
+          },
+          {
+            "price": 39.0,
+            "quantity_threshold": 50
+          }
+        ],
+        "start_date": "2026-12-01T05:00:00Z"
+      },
+      "fulfillment": {
+        "center": {
+          "code": "DEFAULT"
+        }
+      },
+      "inactivity_reasons": [],
+      "leadtime_to_ship": 2,
+      "logistic_class": {
+        "code": "SMALL",
+        "label": "Small Box (0.5 - 3.0kg/1.1 to 6.6Lbs)"
+      },
+      "min_shipping_price": 0,
+      "min_shipping_price_additional": 0,
+      "min_shipping_type": "M",
+      "min_shipping_zone": "BCLocal",
+      "msrp": null,
+      "offer_additional_fields": [
+        {
+          "code": "manufacturer-warranty",
+          "type": "REGEX",
+          "value": "365"
+        }
+      ],
+      "offer_id": 100000012,
+      "price": 49.0,
+      "price_additional_info": null,
+      "product_brand": "ExampleBrand",
+      "product_description": "Example product description.",
+      "product_references": [
+        {
+          "reference": "000000000012",
+          "reference_type": "UPC-A"
+        }
+      ],
+      "product_sku": "20000012",
+      "product_title": "Example Product P2",
+      "quantity": 7,
+      "shipping_deadline": "2026-12-30T06:59:59.999Z",
+      "shop_sku": "SHOP-SKU-P2",
+      "state_code": "11",
+      "total_price": 49.0,
+      "warehouses": null
+    },
+    {
+      "active": true,
+      "all_prices": [
+        {
+          "channel_code": null,
+          "discount_start_date": null,
+          "discount_end_date": null,
+          "price": 30.0,
+          "unit_discount_price": null,
+          "unit_origin_price": 30.0,
+          "volume_prices": [
+            {
+              "price": 30.0,
+              "quantity_threshold": 1,
+              "unit_discount_price": null,
+              "unit_origin_price": 30.0
+            },
+            {
+              "price": 20.0,
+              "quantity_threshold": 20,
+              "unit_discount_price": null,
+              "unit_origin_price": 20.0
+            }
+          ]
+        },
+        {
+          "channel_code": "CH-A",
+          "context": {
+            "channel_codes": ["CH-A"]
+          },
+          "discount_start_date": null,
+          "discount_end_date": null,
+          "price": 35.0,
+          "unit_discount_price": null,
+          "unit_origin_price": 35.0,
+          "volume_prices": [
+            {
+              "price": 35.0,
+              "quantity_threshold": 1,
+              "unit_discount_price": null,
+              "unit_origin_price": 35.0
+            },
+            {
+              "price": 25.0,
+              "quantity_threshold": 20,
+              "unit_discount_price": null,
+              "unit_origin_price": 25.0
+            }
+          ]
+        }
+      ],
+      "allow_quote_requests": false,
+      "applicable_pricing": {
+        "channel_code": null,
+        "discount_start_date": null,
+        "discount_end_date": null,
+        "price": 30.0,
+        "unit_discount_price": null,
+        "unit_origin_price": 30.0,
+        "volume_prices": [
+          {
+            "price": 30.0,
+            "quantity_threshold": 1,
+            "unit_discount_price": null,
+            "unit_origin_price": 30.0
+          },
+          {
+            "price": 20.0,
+            "quantity_threshold": 20,
+            "unit_discount_price": null,
+            "unit_origin_price": 20.0
+          }
+        ]
+      },
+      "category_code": "CAT_1084",
+      "category_label": "Hard Drives",
+      "channels": ["CH-A"],
+      "currency_iso_code": "CAD",
+      "description": null,
+      "discount": null,
+      "fulfillment": {
+        "center": {
+          "code": "DEFAULT"
+        }
+      },
+      "inactivity_reasons": [],
+      "leadtime_to_ship": 2,
+      "logistic_class": {
+        "code": "SMALL",
+        "label": "Small Box (0.5 - 3.0kg/1.1 to 6.6Lbs)"
+      },
+      "min_shipping_price": 0,
+      "min_shipping_price_additional": 0,
+      "min_shipping_type": "M",
+      "min_shipping_zone": "BCLocal",
+      "msrp": null,
+      "offer_additional_fields": [
+        {
+          "code": "manufacturer-warranty",
+          "type": "REGEX",
+          "value": "365"
+        },
+        {
+          "code": "example-empty-field",
+          "type": "STRING",
+          "value": null
+        }
+      ],
+      "offer_id": 100000013,
+      "price": 30.0,
+      "price_additional_info": null,
+      "product_brand": "ExampleBrand",
+      "product_description": "Example product description.",
+      "product_references": [
+        {
+          "reference": "000000000013",
+          "reference_type": "UPC-A"
+        }
+      ],
+      "product_sku": "20000013",
+      "product_title": "Example Product P3",
+      "quantity": 8,
+      "shipping_deadline": "2026-12-30T06:59:59.999Z",
+      "shop_sku": "SHOP-SKU-P3",
+      "state_code": "11",
+      "total_price": 30.0,
+      "warehouses": null,
+      "available_start_date": "2026-11-01T05:00:00Z",
+      "available_end_date": "2027-02-01T04:59:59Z"
+    },
+    {
+      "active": true,
+      "all_prices": [
+        {
+          "channel_code": null,
+          "discount_end_date": null,
+          "discount_start_date": null,
+          "price": 120.0,
+          "unit_discount_price": null,
+          "unit_origin_price": 120.0,
+          "volume_prices": [
+            {
+              "price": 120.0,
+              "quantity_threshold": 1,
+              "unit_discount_price": null,
+              "unit_origin_price": 120.0
+            }
+          ]
+        }
+      ],
+      "allow_quote_requests": false,
+      "applicable_pricing": {
+        "channel_code": null,
+        "discount_end_date": null,
+        "discount_start_date": null,
+        "price": 120.0,
+        "unit_discount_price": null,
+        "unit_origin_price": 120.0,
+        "volume_prices": [
+          {
+            "price": 120.0,
+            "quantity_threshold": 1,
+            "unit_discount_price": null,
+            "unit_origin_price": 120.0
+          }
+        ]
+      },
+      "category_code": "CAT_1084",
+      "category_label": "Hard Drives",
+      "channels": ["INIT"],
+      "currency_iso_code": "CAD",
+      "description": null,
+      "discount": null,
+      "fulfillment": {
+        "center": {
+          "code": "DEFAULT"
+        }
+      },
+      "inactivity_reasons": [],
+      "leadtime_to_ship": 2,
+      "logistic_class": {
+        "code": "SMALL",
+        "label": "Small Box (0.5 - 3.0kg/1.1 to 6.6Lbs)"
+      },
+      "min_shipping_price": 0,
+      "min_shipping_price_additional": 0,
+      "min_shipping_type": "M",
+      "min_shipping_zone": "BCLocal",
+      "msrp": null,
+      "offer_additional_fields": [
+        {
+          "code": "manufacturer-warranty",
+          "type": "REGEX",
+          "value": "365"
+        }
+      ],
+      "offer_id": 100000014,
+      "price": 120.0,
+      "price_additional_info": null,
+      "product_brand": "ExampleBrand",
+      "product_description": "Example product description.",
+      "product_references": [
+        {
+          "reference": "000000000014",
+          "reference_type": "UPC-A"
+        }
+      ],
+      "product_sku": "20000014",
+      "product_title": "Example Product P4",
+      "quantity": 9,
+      "shipping_deadline": "2026-12-30T06:59:59.999Z",
+      "shop_sku": "SHOP-SKU-P4",
+      "state_code": "11",
+      "total_price": 120.0,
+      "warehouses": null
+    }
+  ],
+  "total_count": 4
+}

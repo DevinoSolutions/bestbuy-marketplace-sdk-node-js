@@ -176,6 +176,20 @@ if (status.has_error_report) {
 }
 ```
 
+OF24 replaces the whole offer line, so a line that leaves out the offer's `discount` deletes it.
+To change one field and keep everything else (discount, logistic class, additional fields,
+lead time, `all_prices`), read the offer and let the SDK rebuild the complete line:
+
+```ts
+const { items } = await client.offers.list({ sku: "MY-SKU" });
+const entry = client.offers.buildUpdateFromOffer(items[0]!, { quantity: 3 }); // pure, no request
+await client.offers.update({ offers: [entry] });
+```
+
+`discount` and `all_prices` (channel and volume prices) are typed on `offers.update` too. Best
+Buy Canada has volume pricing switched off on the platform, so volume tiers above quantity 1
+may be rejected by this operator.
+
 ## Testing without a network
 
 ```ts

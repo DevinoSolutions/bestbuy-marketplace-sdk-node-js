@@ -77,6 +77,15 @@ interface BestBuyClient {
 - `update(input, options?): Promise<ImportTicket>` — **WRITE** (OF24, async). Each line is the
   complete desired state of the offer (a full replace, not a patch); a `COMPLETE` import can
   still have every line in error, so read the `getImport` counters and `getImportErrorReport`
+- `buildUpdateFromOffer(offer, changes?): OfferUpdateEntry` — pure helper (no request): restates an
+  OF21/OF22 read as a COMPLETE OF24 record and applies only `changes`. Carries the active
+  `discount` (so a price or quantity sync cannot wipe a promotion), channel/volume `all_prices`
+  when the read has them, logistic class, lead time, additional fields, availability dates and
+  the rest. The base `price` is the ORIGIN price, not the discounted top-level `price` of a
+  discounted read. `changes.discount: null` / `changes.all_prices: null` drop that object on
+  purpose; it never emits `update_delete: "delete"`. Throws `BestBuyValidationError` when the
+  read lacks `product_sku` or `state_code` and `changes` does not supply them. Hand the result to
+  `update`
 - `importFile(input, options?): Promise<ImportTicket>` — **WRITE** (OF01, async)
 - `getImport(importId, options?): Promise<OfferImportStatus>` — READ (OF02)
 - `getImportErrorReport(importId, options?): Promise<string>` — READ (OF03, CSV)
@@ -161,6 +170,13 @@ bare code string on an `offers.update` record, a discount is `discount_price` on
 (`OfferDiscount`) but `price` on a write (`OfferDiscountInput`), and a custom field is
 `{ code, type, value }` on a read (`AdditionalField`) but `{ code, value }` on a write
 (`AdditionalFieldInput`).
+
+`offers.update` records may carry `discount` (`OfferDiscountInput`) and `all_prices`
+(`OfferAllPricesInput[]`, with `volume_prices`), validated before sending. OF24 replaces the
+whole line, so a record WITHOUT `discount` deletes the offer's discount: read the offer and use
+`offers.buildUpdateFromOffer` rather than hand-building a price or quantity change. Best Buy
+Canada has volume pricing switched off platform-side, so `volume_prices` tiers above quantity 1
+may be rejected by this operator (a line error in the OF03 report).
 
 `offers.update` records carry `offer_additional_fields`. Best Buy rejects every line that omits
 `manufacturer-warranty`; read the required set from `catalog.additionalFields({ entities:

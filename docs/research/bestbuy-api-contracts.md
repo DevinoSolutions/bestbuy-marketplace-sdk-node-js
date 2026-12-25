@@ -241,6 +241,33 @@ is complete and unchanged, `msrp`, `discount`, `description`, `price_additional_
 - `all_prices[]` and `applicable_pricing` carried one entry with `channel_code` `null`, no
   discount dates, and one `volume_prices[]` row (`quantity_threshold` 1).
 
+#### OF21 pricing fields: `discount`, `all_prices`, `applicable_pricing` (docs 2026-12-25)
+
+Source: Mirakl Seller API OF21, `https://developer.mirakl.com/content/product/mmp/rest/seller/openapi3/offers`
+(the page needs a Mirakl login; read on 2026-12-25 through the published copy of the official
+seller OpenAPI, `https://artifacts.apis.io/mirakl/openapi/mirakl-offers-api-openapi.yml`).
+Everything in this block is **documented, not live-observed**: all 52 offers of the shop's
+latest live read (2026-12-23) carried `discount: null` and a single default `all_prices` entry,
+so no live discounted offer has been captured yet. Treat the discounted shape as an
+**ASSUMPTION** until one is, then replace this note with the redacted payload.
+
+| Field                                                          | Shape (documented)                                                                                                                                                                                                    |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `discount`                                                     | `{discount_price, origin_price, start_date, end_date, ranges[]}`; `null` when none                                                                                                                                    |
+| `discount.discount_price`                                      | the discounted unit price; **`null` when the discount is expressed through `ranges`** ("not to be read" when a range has `quantity_threshold` above 1)                                                                |
+| `discount.ranges[]`                                            | `{price, quantity_threshold}`; Mirakl's example lists the threshold-1 price as the first range                                                                                                                        |
+| `all_prices[]`, `applicable_pricing`                           | `{channel_code, context{channel_codes, customer_group_ids, customer_organization_ids, start_date, end_date}, discount_start_date, discount_end_date, price, unit_discount_price, unit_origin_price, volume_prices[]}` |
+| `…volume_prices[]`                                             | `{price, quantity_threshold, unit_discount_price, unit_origin_price}`                                                                                                                                                 |
+| `min_order_quantity`, `max_order_quantity`, `package_quantity` | integers, not returned by this operator (the SDK keeps them optional)                                                                                                                                                 |
+| `internal_description`, `product_tax_code`                     | strings, not returned by this operator                                                                                                                                                                                |
+
+**Trap: the top-level `price` of a discounted offer is the DISCOUNTED price.** Mirakl's own
+OF21 example returns `price` 49 next to `discount.origin_price` 50, and `applicable_pricing.price`
+is documented as the `unit_discount_price` while a discount is active and the
+`unit_origin_price` otherwise. Writing the read `price` back as the OF24 `price` would make the
+promotion the new list price. The origin price is `discount.origin_price`, else the default
+(`channel_code` null) `all_prices[]` entry's `unit_origin_price`.
+
 ### OF22 `GET /api/offers/{offer_id}` — **VERIFIED 2026-09-11**
 
 The same offer object, unwrapped (no envelope, no `total_count`). Verified against a
@@ -294,6 +321,84 @@ both modelled in the SDK (`OfferDiscountInput` vs `OfferDiscount`):
 
 - the discount amount is `price` on a write and `discount_price` on a read;
 - `logistic_class` is a bare code string on a write and an object on a read.
+
+#### OF24 pricing: `discount` and `all_prices` (docs 2026-12-25)
+
+Source: Mirakl Seller API OF24, `https://developer.mirakl.com/content/product/mmp/rest/seller/openapi3/offers/of24`
+(Mirakl login required; read on 2026-12-25 through the published official seller OpenAPI
+copy named in the OF21 pricing block above). **Documented only: no live OF24 line has carried
+`discount` or `all_prices`** (the verified live lines above have neither), so every row below is
+an **ASSUMPTION** for Best Buy Canada until a line is accepted and read back.
+
+The endpoint description says: "You must send all offer fields. Offer fields that are not sent
+are reset to their default value." Per field: `discount`, `description`, `leadtime_to_ship`,
+`logistic_class`, `available_started` / `available_ended`, `min_quantity_alert`,
+`min_order_quantity`, `max_order_quantity`, `package_quantity`, `internal_description`,
+`price_additional_info`: "Offer update: if not provided, existing data will be deleted";
+`quantity`: "if not provided, will be set to 0"; `allow_quote_requests`: "if not provided,
+will be set to false". **A line without `discount` therefore deletes an active discount.**
+Required on every line: `shop_sku`, `product_id`, `product_id_type`, `price`, `state_code`,
+`update_delete`.
+
+```json
+{
+  "offers": [
+    {
+      "shop_sku": "SKU-1",
+      "product_id": "20000011",
+      "product_id_type": "SKU",
+      "state_code": "11",
+      "update_delete": "update",
+      "price": 100,
+      "quantity": 6,
+      "discount": {
+        "price": 89,
+        "start_date": "2026-12-01T05:00:00Z",
+        "end_date": "2027-01-05T04:59:59Z"
+      },
+      "all_prices": [
+        {
+          "channel_code": null,
+          "unit_origin_price": 100,
+          "unit_discount_price": 89,
+          "discount_start_date": "2026-12-01T05:00:00Z",
+          "discount_end_date": "2027-01-05T04:59:59Z",
+          "volume_prices": [
+            { "quantity_threshold": 1, "unit_origin_price": 100, "unit_discount_price": 89 },
+            { "quantity_threshold": 10, "unit_origin_price": 95, "unit_discount_price": 84 }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Object             | Fields (documented)                                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `discount`         | `price` (number; "not to be used when ranges are specified"), `start_date`, `end_date` (strings; "may be required when a discount price is set, check platform configuration"), `ranges[]` of `{price, quantity_threshold}` (both required) |
+| `all_prices[]`     | `channel_code` (`null` = the default prices), `unit_origin_price`, `unit_discount_price`, `discount_start_date`, `discount_end_date` ("if no discount is desired, set it to null"), `volume_prices[]`                                       |
+| `…volume_prices[]` | `quantity_threshold` (int, required), `unit_origin_price` (number, required), `unit_discount_price`                                                                                                                                         |
+
+Dates are ISO-8601 strings (`2026-12-01T05:00:00Z`), the same format OF21 returns.
+
+- **Best Buy Canada has volume pricing switched off on the platform side** (owner, 2026-12-24).
+  A `volume_prices[]` tier above quantity 1, and probably a channel-specific `all_prices[]`
+  entry, may be rejected by this operator. The SDK implements the Mirakl contract and does not
+  second-guess it; a rejection shows up as a line error in the OF03 report, not as an HTTP
+  error. **ASSUMPTION** (untested).
+- **ASSUMPTION:** how the operator reconciles `price` + `discount` with `all_prices` when both
+  are sent is not documented. `offers.buildUpdateFromOffer` therefore sends `all_prices` only
+  when the read carries something `price` + `discount` cannot express (a channel price, or a
+  volume tier above quantity 1), and never invents one for the plain single-tier block every
+  live offer returns.
+- `client.offers.buildUpdateFromOffer(offer, changes)` builds the complete line from an OF21
+  read, so a price or quantity sync carries the current `discount`. It restates the ORIGIN
+  price (see the OF21 trap above), maps `discount_price` back to `price` (or sends `ranges`
+  without `price` when a range has a threshold above 1), `logistic_class.code` to the bare code,
+  `available_start_date` / `available_end_date` to `available_started` / `available_ended`, and
+  drops custom fields whose read value is `null`. It cannot know a discount that already ended:
+  an expired discount is carried like any other; pass `{ discount: null }` to drop it.
 
 Response: `{ "import_id": 5150 }` (201). The call is **asynchronous** — a 2xx means the
 platform accepted the batch, not that any offer changed. Poll OF02 for the outcome and OF03
@@ -357,6 +462,8 @@ Observed facts, each from at least one logged call:
   quantity-only one), and refuse to send at all when the offer carries a `discount`, because a
   line without a `discount` object would wipe it. Treat every OF24 line as the complete
   desired state of the offer; the SDK adds no defaults of its own (a test pins that).
+  `client.offers.buildUpdateFromOffer` now does that re-read-and-restate in one pure call
+  (see "OF24 pricing" above).
 - **The counters tell what changed.** A new offer imports with `offer_inserted` 1; a changed
   one with `offer_updated` 1. A 22-line sweep reported `lines_in_success` 22 but
   `offer_updated` 21, because one of its offers had already been changed by a one-line canary
